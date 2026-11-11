@@ -4710,6 +4710,60 @@ document.addEventListener("input", (e) => {
 /* ===== SELETOR (lê do DB) ===== */
 function escapeHtml(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function escapeAttr(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+/* ===== Sanitização de HTML vindo do banco (anti-XSS armazenado) =====
+   A ficha é salva como HTML serializado (estado.containers). Um jogador mal-intencionado poderia gravar <img onerror=...>
+   na própria ficha e executar script no navegador do mestre ao abri-la. Estas funções só deixam passar o que a ficha realmente usa. */
+function sanitizarLinha(s){
+  const doc = new DOMParser().parseFromString("<body>" + String(s == null ? "" : s) + "</body>", "text/html");
+  const PERMITE = { B:1, I:1, BR:1, SPAN:1 };
+  function limpa(no){
+    let out = "";
+    no.childNodes.forEach(f => {
+      if(f.nodeType === 3){ out += escapeHtml(f.nodeValue); return; }
+      if(f.nodeType !== 1) return;
+      const tag = f.tagName;
+      if(!PERMITE[tag]){ out += limpa(f); return; }
+      if(tag === "BR"){ out += "<br>"; return; }
+      let attr = "";
+      if(tag === "SPAN"){
+        const st = f.getAttribute("style") || "";
+        const ok = st.split(";").map(x => x.trim()).filter(x => /^(font-size\s*:\s*[\d.]+(px|em|%)|opacity\s*:\s*[\d.]+|font-weight\s*:\s*\w+)$/i.test(x));
+        if(ok.length) attr = ' style="' + ok.join(";") + '"';
+      }
+      const t = tag.toLowerCase();
+      out += "<" + t + attr + ">" + limpa(f) + "</" + t + ">";
+    });
+    return out;
+  }
+  return limpa(doc.body);
+}
+const SAN_TAGS = new Set(["DIV","SPAN","INPUT","BUTTON","OPTION","OPTGROUP","LABEL","B","I","STRONG","EM","SMALL","P","BR","TH","TD","TR","TABLE","THEAD","TBODY","COLGROUP","COL","SELECT","TEXTAREA","SVG","PATH","LINE","RECT","CIRCLE","ELLIPSE","G","POLYLINE","POLYGON","UL","OL","LI","A","IMG"]);
+const SAN_ATTRS = new Set(["class","id","title","value","checked","selected","disabled","readonly","placeholder","type","min","max","step","rows","cols","colspan","rowspan","for","tabindex","draggable","role","maxlength","inputmode","autocomplete","spellcheck","viewbox","d","fill","stroke","stroke-width","stroke-linecap","stroke-linejoin","fill-rule","clip-rule","x","y","x1","y1","x2","y2","cx","cy","r","rx","ry","width","height","points","transform","opacity","xmlns","alt"]);
+function sanitizarContainerHtml(html){
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(html == null ? "" : html);           /* template é inerte: nada executa durante o parse */
+  (function varre(no){
+    Array.from(no.childNodes).forEach(f => {
+      if(f.nodeType === 8){ f.remove(); return; }              /* comentários */
+      if(f.nodeType !== 1) return;
+      const tag = f.tagName.toUpperCase();
+      if(!SAN_TAGS.has(tag)){ f.remove(); return; }            /* script, iframe, style, object, form, foreignObject, animate... */
+      Array.from(f.attributes).forEach(a => {
+        const n = a.name.toLowerCase(), v = a.value;
+        let ok = SAN_ATTRS.has(n) || n.startsWith("data-") || n.startsWith("aria-");
+        if(ok && n === "type" && tag === "INPUT" && /^(file|image|hidden|submit|reset)$/i.test(v)) ok = false;
+        if(n === "style"){ ok = !/url\s*\(|expression|javascript:|@import|behavior|-moz-binding/i.test(v) && !/position\s*:\s*(fixed|sticky)/i.test(v); }
+        if(tag === "A" && n === "href") ok = /^https?:\/\//i.test(v.trim());
+        if(tag === "IMG" && n === "src") ok = /^https:\/\//i.test(v.trim());
+        if(!ok) f.removeAttribute(a.name);
+      });
+      if(tag === "A"){ f.setAttribute("rel", "noopener noreferrer"); f.setAttribute("target", "_blank"); }
+      varre(f);
+    });
+  })(tpl.content);
+  return tpl.innerHTML;
+}
+
 
 const overlay     = document.getElementById("seletor_overlay");
 const selTitulo   = document.getElementById("seletor_titulo");
@@ -6160,7 +6214,7 @@ function resultadoRollHTML(cfg){
        '</div></div>');
   return '<div class="roll-out">' + topo +
     (cfg.titulo ? '<div class="ro-title">' + escapeHtml(cfg.titulo) + '</div>' : '') +
-    (cfg.linhas && cfg.linhas.length ? '<div class="ro-lines">' + cfg.linhas.join('<br>') + '</div>' : '') +
+    (cfg.linhas && cfg.linhas.length ? '<div class="ro-lines">' + cfg.linhas.map(sanitizarLinha).join('<br>') + '</div>' : '') +
     (cfg.aviso ? '<div class="ro-warn">⚠ ' + escapeHtml(cfg.aviso) + '</div>' : '') +
     '</div>';
 }
@@ -6958,7 +7012,7 @@ function restaurarEstado(){
   let estado; try{ estado = JSON.parse(raw); }catch(e){ return; }
   if(estado.containers){
     DINAMICOS.forEach(id => {
-      if(typeof estado.containers[id] === "string"){ const c = document.getElementById(id); if(c) c.innerHTML = estado.containers[id]; }
+      if(typeof estado.containers[id] === "string"){ const c = document.getElementById(id); if(c) c.innerHTML = sanitizarContainerHtml(estado.containers[id]); }
     });
     /* migração: linhas de jutsu salvas antes da coluna "Causa dano?" existir ganham a caixinha agora (marcada, pra manter o comportamento de antes) */
     document.querySelectorAll("#calc_jutsu_rows tr").forEach(tr => {

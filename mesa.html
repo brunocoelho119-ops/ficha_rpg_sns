@@ -931,6 +931,32 @@ const palco = document.getElementById("palco");
 function escapeHtml(s){
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+/* Texto formatado que vem do banco (rolagens.resultado.linhas): só <b>, <i>, <br> e <span style="font-size|opacity|color">.
+   Qualquer outra tag/atributo vira texto. Evita XSS armazenado via log de rolagens. */
+function sanitizarLinha(s){
+  const doc = new DOMParser().parseFromString("<body>" + String(s == null ? "" : s) + "</body>", "text/html");
+  const PERMITE = { B:1, I:1, BR:1, SPAN:1 };
+  function limpa(no){
+    let out = "";
+    no.childNodes.forEach(f => {
+      if(f.nodeType === 3){ out += escapeHtml(f.nodeValue); return; }
+      if(f.nodeType !== 1) return;
+      const tag = f.tagName;
+      if(!PERMITE[tag]){ out += limpa(f); return; }          /* tag não permitida: mantém só o texto interno */
+      if(tag === "BR"){ out += "<br>"; return; }
+      let attr = "";
+      if(tag === "SPAN"){
+        const st = f.getAttribute("style") || "";
+        const ok = st.split(";").map(x => x.trim()).filter(x => /^(font-size\s*:\s*[\d.]+(px|em|%)|opacity\s*:\s*[\d.]+|font-weight\s*:\s*\w+)$/i.test(x));
+        if(ok.length) attr = ' style="' + escapeHtml(ok.join(";")) + '"';
+      }
+      const t = tag.toLowerCase();
+      out += "<" + t + attr + ">" + limpa(f) + "</" + t + ">";
+    });
+    return out;
+  }
+  return limpa(doc.body);
+}
 function iniciais(nome){
   const p = (nome || "?").trim().split(/\s+/);
   return ((p[0]||"")[0] || "?").toUpperCase() + ((p[1]||"")[0] || "").toUpperCase();
@@ -2681,10 +2707,10 @@ function renderizarFaixaIniciativa(){
   const fila = document.getElementById("faixa_fila");
   fila.innerHTML = iniciativaOrdem.map((item, i) => {
     const atual = i === iniciativaAtual;
-    return '<div class="ini-card' + (atual ? " atual" : "") + (item.atrasando ? " atrasando" : "") + '" data-idx="' + i + '" title="' + escapeHtml(item.nome) + ': ' + item.valor + (item.atrasando ? " (atrasando)" : "") + '">' +
+    return '<div class="ini-card' + (atual ? " atual" : "") + (item.atrasando ? " atrasando" : "") + '" data-idx="' + i + '" title="' + escapeHtml(item.nome) + ': ' + escapeHtml(item.valor) + (item.atrasando ? " (atrasando)" : "") + '">' +
       '<span class="marca">' + escapeHtml(atual ? "番" : (item.atrasando ? "⏸" : iniciais(item.nome))) + '</span>' +
       '<span class="nome">' + escapeHtml(item.nome) + '</span>' +
-      '<span class="valor">' + item.valor + '</span>' +
+      '<span class="valor">' + escapeHtml(item.valor) + '</span>' +
       (atual ? htmlAcoes(item, i) : '') + '</div>';
   }).join("");
   const itemVez = iniciativaOrdem[iniciativaAtual];
@@ -2705,7 +2731,7 @@ function renderizarIniciativa(){
     return '<div class="item-iniciativa' + (ehAtual ? " atual" : "") + (item.atrasando ? " atrasando" : "") + '" data-idx="' + i + '">' +
       '<span class="pos">' + (i + 1) + 'º</span>' +
       '<span class="nome">' + escapeHtml(item.nome) + '</span>' +
-      '<span class="valor">' + item.valor + '</span>' +
+      '<span class="valor">' + escapeHtml(item.valor) + '</span>' +
       (souMestreDaSala() ? '<button type="button" class="remover-iniciativa" data-idx="' + i + '">✕</button>' : '') +
       '<div class="linha2">' + htmlAcoes(item, i) +
         (item.atrasando ? '<span class="tag-atraso">⏸ atrasando</span>' +
@@ -2891,7 +2917,7 @@ function empilharRolagem(row){
 
 /* 2d8 puro no chat ganha o grau do Shinobi no Sho (Básico p.18/257): 2-3 falha, 4-8 grau 1, 9-11 grau 2, 12-14 grau 3, 15-16 grau 4 */
 function badgeGrau2d8(p){
-  if(p.badge || !/^\s*2d8\s*$/i.test(String(p.formula || "")) || p.dados.length !== 2) return null;
+  if(p.badge || !/^\s*2d8\s*$/i.test(String(p.formula || "")) || !Array.isArray(p.dados) || p.dados.length !== 2) return null;
   const soma = p.dados[0] + p.dados[1];
   if(soma <= 3) return { texto: "Falha automática", classe: "fail" };
   const g = soma <= 8 ? 1 : soma <= 11 ? 2 : soma <= 14 ? 3 : 4;
@@ -2899,6 +2925,7 @@ function badgeGrau2d8(p){
 }
 /* carta de uso (jutsu ou arma) vinda da ficha: nome, poder · efeito · nível, acerto, grau e dano */
 function cartaUsoHtml(d, nome){
+  const E = escapeHtml;
   const chip = (txt, cls) => '<span class="cu-chip ' + (cls || "") + '">' + escapeHtml(txt) + '</span>';
   const chips = [];
   if(d.tipo === "jutsu"){
@@ -2917,23 +2944,24 @@ function cartaUsoHtml(d, nome){
   if(d.curaFixa){
     html += '<div class="cu-bloco">' +
       '<div class="cu-linha"><span class="cu-rot">Cura</span><span class="cu-conta">por turno de tratamento' + (d.emSiMesmo ? " · em si mesmo" : "") + '</span>' +
-        '<span class="cu-total cura">' + (d.dano ? d.dano.final : 0) + '</span></div>' +
+        '<span class="cu-total cura">' + E(d.dano ? d.dano.final : 0) + '</span></div>' +
       (d.dano && d.dano.formula ? '<div class="cu-sub">' + escapeHtml(d.dano.formula) + '</div>' : "") +
       '<div class="cu-sub">Sangramento e cortes do Bisturi de Chakra saem no primeiro turno.</div>' +
     '</div>';
     const rod = [];
-    if(d.chakra != null) rod.push('Chakra gasto: <b>' + d.chakra + '</b>');
+    if(d.chakra != null) rod.push('Chakra gasto: <b>' + E(d.chakra) + '</b>');
     if(d.acao) rod.push(escapeHtml("Ação " + d.acao.toLowerCase()));
     if(rod.length) html += '<div class="cu-rodape">' + rod.map(r => '<span>' + r + '</span>').join("") + '</div>';
     return html + '</div>';
   }
-  const grauTxt = d.grau > 0 ? ((d.critico ? "Crítico · " : "") + "Grau " + d.grau) : "Falha";
-  const grauCls = d.grau <= 0 ? "fail" : (d.critico ? "crit" : "g" + d.grau);
+  const _g = Math.max(0, Math.min(9, parseInt(d.grau, 10) || 0));
+  const grauTxt = _g > 0 ? ((d.critico ? "Crítico · " : "") + "Grau " + _g) : "Falha";
+  const grauCls = _g <= 0 ? "fail" : (d.critico ? "crit" : "g" + _g);
   if(d.acerto){
     html += '<div class="cu-bloco">' +
-      '<div class="cu-linha"><span class="cu-rot">Acerto</span>' + d.acerto.dados.map(dado).join("") +
-        '<span class="cu-mod">+ ' + escapeHtml(d.acerto.hab || "") + ' ' + d.acerto.valor + '</span>' +
-        '<span class="cu-total">' + d.acerto.total + '</span></div>' +
+      '<div class="cu-linha"><span class="cu-rot">Acerto</span>' + (Array.isArray(d.acerto.dados) ? d.acerto.dados : []).map(dado).join("") +
+        '<span class="cu-mod">+ ' + escapeHtml(d.acerto.hab || "") + ' ' + E(d.acerto.valor) + '</span>' +
+        '<span class="cu-total">' + E(d.acerto.total) + '</span></div>' +
       '<div class="cu-sub"><span class="cr-badge cr-' + grauCls + '">' + grauTxt + '</span><span>compare com a defesa do alvo</span></div>' +
     '</div>';
   } else {
@@ -2941,19 +2969,19 @@ function cartaUsoHtml(d, nome){
       '<span class="cr-badge cr-' + grauCls + '">' + grauTxt + '</span><span class="cu-mod">sem teste de acerto</span></div></div>';
   }
   const rotDano = d.cura ? "Cura" : (d.tarjas ? "Explosão" : "Dano");
-  if(d.dano && d.grau > 0){
+  if(d.dano && _g > 0){
     html += '<div class="cu-bloco">' +
-      '<div class="cu-linha"><span class="cu-rot">' + rotDano + '</span><span class="cu-conta">' + d.dano.base + ' × Grau ' + d.grau + '</span>' +
-        '<span class="cu-total ' + (d.cura ? "cura" : "dano") + '">' + d.dano.final + '</span></div>' +
-      (d.tarjas && d.tarjaInfo ? '<div class="cu-sub">' + d.tarjas + (d.tarjas > 1 ? " tarjas" : " tarja") + ' · esfera de ' + d.tarjaInfo.diametro + 'm · reação de Agilidade ou Prontidão, Dif ' + d.tarjaInfo.dif + '</div>' : "") +
+      '<div class="cu-linha"><span class="cu-rot">' + rotDano + '</span><span class="cu-conta">' + E(d.dano.base) + ' × Grau ' + _g + '</span>' +
+        '<span class="cu-total ' + (d.cura ? "cura" : "dano") + '">' + E(d.dano.final) + '</span></div>' +
+      (d.tarjas && d.tarjaInfo ? '<div class="cu-sub">' + E(d.tarjas) + (d.tarjas > 1 ? " tarjas" : " tarja") + ' · esfera de ' + E(d.tarjaInfo.diametro) + 'm · reação de Agilidade ou Prontidão, Dif ' + E(d.tarjaInfo.dif) + '</div>' : "") +
       (d.dano.formula ? '<div class="cu-sub">' + escapeHtml(d.dano.formula) + '</div>' : "") +
-      (d.dano.qtd ? '<div class="cu-sub">Quantidade: ' + d.dano.qtd + '</div>' : "") +
+      (d.dano.qtd ? '<div class="cu-sub">Quantidade: ' + E(d.dano.qtd) + '</div>' : "") +
     '</div>';
-  } else if(d.dano && d.grau <= 0){
+  } else if(d.dano && _g <= 0){
     html += '<div class="cu-bloco"><div class="cu-linha"><span class="cu-rot">' + rotDano + '</span><span class="cu-conta">nenhum (falha)</span></div></div>';
   }
   const rodape = [];
-  if(d.tipo === "jutsu" && d.chakra != null) rodape.push('Chakra gasto: <b>' + d.chakra + '</b>');
+  if(d.tipo === "jutsu" && d.chakra != null) rodape.push('Chakra gasto: <b>' + E(d.chakra) + '</b>');
   if(d.acao) rodape.push(escapeHtml("Ação " + d.acao.toLowerCase()));
   if(rodape.length) html += '<div class="cu-rodape">' + rodape.map(r => '<span>' + r + '</span>').join("") + '</div>';
   return html + '</div>';
@@ -2964,16 +2992,17 @@ function cartaRolagemHtml(ev, nome){
   const titulo = ev.arma || (ev.partes[0] && ev.partes[0].formula) || "Rolagem";
   const linhasHtml = ev.partes.map(p => {
     const rotulo = p.etapa ? (ROTULO_ETAPA[p.etapa] || p.etapa) : p.formula;
-    const dadosHtml = p.dados.map(d => '<span class="dado-cubo">' + d + '</span>').join("");
-    const modHtml = p.modificador ? '<span class="modificador">' + (p.modificador > 0 ? "+" : "") + p.modificador + '</span>' : "";
+    const dadosHtml = (Array.isArray(p.dados) ? p.dados : []).map(d => '<span class="dado-cubo">' + escapeHtml(d) + '</span>').join("");
+    const _mod = Number(p.modificador) || 0;
+    const modHtml = _mod ? '<span class="modificador">' + (_mod > 0 ? "+" : "") + _mod + '</span>' : "";
     const _bd = p.badge || badgeGrau2d8(p);
     const badgeHtml = (_bd && _bd.texto)
       ? '<span class="cr-badge cr-' + (_bd.classe || "default") + '">' + escapeHtml(_bd.texto) + '</span>' : "";
-    const descHtml = p.linhas ? p.linhas.map(l => '<div class="cr-desc">' + l + '</div>').join("") : "";
+    const descHtml = Array.isArray(p.linhas) ? p.linhas.map(l => '<div class="cr-desc">' + sanitizarLinha(l) + '</div>').join("") : "";
     return '<div class="cr-linha">' +
       '<span class="cr-etapa">' + escapeHtml(rotulo) + '</span>' +
       '<span class="dados-visual">' + dadosHtml + modHtml + '</span>' +
-      '<span class="total">' + p.total + '</span>' +
+      '<span class="total">' + escapeHtml(p.total) + '</span>' +
       badgeHtml +
     '</div>' + descHtml;
   }).join("");
@@ -3720,12 +3749,12 @@ function bfRender(){
       else if(tipo === "arma"){
         const modo = ((R.armas || {})[nome] || {}).modo || "";
         bonus = Number(hc[modo] || 0);         /* arma CC usa CC, arma CD usa CD */
-        extra = modo ? ' <span class="bf-bonus">' + modo + ' +' + bonus + '</span>' : "";
+        extra = modo ? ' <span class="bf-bonus">' + escapeHtml(modo) + ' +' + bonus + '</span>' : "";
       }
       else if(tipo === "jutsu"){
         bonus = Number(hc.CD || 0);            /* jutsu ofensivo testa por CD */
         const custo = ((R.jutsus || {})[nome] || {}).custo;
-        extra = '<span class="bf-bonus">CD +' + bonus + (custo ? ' · ' + custo + 'ck' : '') + '</span>';
+        extra = '<span class="bf-bonus">CD +' + bonus + (custo ? ' · ' + escapeHtml(custo) + 'ck' : '') + '</span>';
       }
       const marcador = extra || (bonus ? '<span class="bf-bonus">+' + bonus + '</span>' : '');
       html += '<button type="button" class="bf-btn" data-rolar="' + bonus + '" data-rot="' + escapeHtml(nome) + '">' +
