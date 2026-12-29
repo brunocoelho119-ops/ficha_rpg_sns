@@ -3917,7 +3917,7 @@ function parsearComp(txt){
   if(!s || s === "---" || s === "—") return null;
   const mGanho = /^\+\s*(\d+)\s*comp/i.exec(s);
   if(mGanho) return { ganho: parseInt(mGanho[1], 10) || 0 };
-  const mRazao = /(\d+)\s*ite(?:m|ns)\s*\/\s*(\d+)\s*comp/i.exec(s);
+  const mRazao = /(\d+)\s*(?:ite(?:m|ns)|doses?|unidades?)\s*\/\s*(\d+)\s*comp/i.exec(s);
   if(mRazao) return { porItem: parseInt(mRazao[1], 10) || 1, porComp: parseInt(mRazao[2], 10) || 1 };
   const mReduz = /^[-–]\s*(\d+)\s*comp/i.exec(s);
   if(mReduz) return { reduz: parseInt(mReduz[1], 10) || 0 };
@@ -3925,6 +3925,14 @@ function parsearComp(txt){
 }
 /* Itens de arremesso simples ou explosivos podem misturar quantidades no mesmo compartimento (Básico p.127) */
 function podeMisturarComp(classe){ return classe === "Arremesso" || classe === "Explosivo"; }
+/* Venenos e antídotos (Básico p.47: "em um compartimento cabem 15 doses líquidas") também ocupam ESPAÇO dentro dos
+   compartimentos que você já carrega, em vez de gastar um dos 3 slots. Vale para itens criados à mão (sem classe):
+   basta a Categoria ou o Nome citar veneno/antídoto. */
+function ehVenenoCard(card){
+  const cat = normNome((card.querySelector(".if-categoria") || {}).value || "");
+  const nome = normNome((card.querySelector(".if-nome") || {}).value || "");
+  return /veneno|antidoto/.test(cat) || /veneno|antidoto/.test(nome);
+}
 function bonusPericias(){
   const b = {};
   document.querySelectorAll("#apt_rows tr").forEach(tr => {
@@ -4193,7 +4201,7 @@ function _recalcInterno(){
     }
     const qtd = num((card.querySelector(".if-qtd")||{}).value) || 0;
     if(qtd <= 0) return;
-    if(podeMisturarComp(card.dataset.classe || "")){
+    if(podeMisturarComp(card.dataset.classe || "") || ehVenenoCard(card)){
       const fracao = (qtd / info.porItem) * info.porComp;
       fracaoMisturavel += fracao;
       compListaEspaco.push({ nome: nomeItem, qtd: qtd, comp: fracao });
