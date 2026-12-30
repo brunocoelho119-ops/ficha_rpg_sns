@@ -5312,7 +5312,7 @@ function adicionarPoder(it){
 function opcoesEscolha(aptNome){
   const n = normNome(aptNome);
   if(n === "perito" || n === "pericia inata") return PERICIAS.map(p => p.nome.replace(/^\*+/,""));
-  if(n === "maestria") return ["Ninpou","Doton","Fuuton","Katon","Raiton","Suiton","Versatilidade","Taijutsu","Genjutsu","Iryou Ninjutsu"];
+  if(n === "maestria") return opcoesMaestria();
   if(n === "especialista" || n === "dano extra") return ["Desarmado","Armas naturais","Leves","Medianas","Longas","Pesadas","Disparo","Arremesso","Especiais"];
   if(n === "guerreiro") return ["Longas","Pesadas"];
   if(n === "resistencia maior") return ["Força","Destreza","Agilidade","Percepção","Inteligência","Vigor","Espírito"];
@@ -5320,6 +5320,28 @@ function opcoesEscolha(aptNome){
   if(n === "usar arma") return DB.armas.map(a => a.nome);
   return null;   // sem lista definida: cai em campo de texto livre
 }
+/* Maestria: os poderes vêm do Banco de Dados (inclui os cadastrados pela mesa, ex.: Hikari).
+   Usa o nome curto ("Hikari", não "Hikari (Elemento Luz)"), que é o que o jutsu compara. */
+function opcoesMaestria(){
+  const fixas = ["Ninpou","Doton","Fuuton","Katon","Raiton","Suiton","Versatilidade","Taijutsu","Genjutsu","Iryou Ninjutsu"];
+  const vistas = new Set();
+  return (DB.poderes || []).map(p => poderBaseKey(p.nome)).concat(fixas)
+    .filter(n => { const c = normNome(n); if(!c || vistas.has(c)) return false; vistas.add(c); return true; })
+    .sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+/* linhas já salvas guardam a lista antiga: remonta as opções ao tocar no campo, sem perder a escolha */
+["pointerdown","focusin"].forEach(ev => document.addEventListener(ev, e => {
+  const sel = e.target;
+  if(!sel.matches || !sel.matches("select.apt-escolha")) return;
+  const nome = sel.closest("tr").querySelector(".apt-nome");
+  if(!nome || normNome(nome.value) !== "maestria") return;
+  const ops = opcoesMaestria();
+  if(sel.options.length === ops.length + 1) return;
+  const atual = sel.value;
+  if(atual && ops.indexOf(atual) < 0) ops.push(atual);
+  sel.innerHTML = '<option value="">—</option>' + ops.map(o => '<option value="'+escapeAttr(o)+'">'+escapeHtml(o)+'</option>').join('');
+  sel.value = atual;
+}, true));
 /* sugestão de origem da aptidão concedida: o clã/hijutsu escolhido na ficha */
 function sugestaoFonteConcedida(){
   const cla = document.getElementById("in_cla");
