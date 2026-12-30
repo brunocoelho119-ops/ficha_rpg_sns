@@ -3362,6 +3362,7 @@ function criarItemCard(jid){
     '<div class="jutsu-field"><span>Nome:</span><input class="if-nome"></div>' +
     '<div class="jutsu-field"><span>Categoria:</span><input class="half if-categoria"><span>Preço:</span><input class="if-preco"></div>' +
     '<div class="jutsu-field"><span>Comp.:</span><input class="half if-comp"><span>Qtd:</span><input class="if-qtd" value="1"></div>' +
+    '<label class="if-equip-row if-largavel-row" title="Marque para itens que você solta se entrar em combate de repente (saco de dormir, mochila extra...). Ele continua na ficha, mas não conta nos compartimentos nem gera penalidade."><input type="checkbox" class="if-largavel"> <b>Largável</b> em combate (não conta nos compartimentos)</label>' +
     /* ---- só arma ---- */
     '<div class="jutsu-field grupo-arma"><span>Classe:</span><input class="half if-classe"><span>Tipo de dano:</span><input class="if-tipo"></div>' +
     '<div class="jutsu-field grupo-arma"><span>Dano:</span><input class="half if-dano"><span>Bônus de Dano:</span><input class="if-bonus"></div>' +
@@ -3391,10 +3392,16 @@ function inferKindItem(card){
   if(dano.trim()) return "arma";
   return "item";
 }
+/* cards salvos antes da caixinha "Largável" existir ganham a caixinha (desmarcada) */
+function garantirCaixaLargavel(card){
+  if(card.querySelector(".if-largavel")) return;
+  const comp = card.querySelector(".if-comp"); const linha = comp && comp.closest(".jutsu-field");
+  if(linha) linha.insertAdjacentHTML("afterend", '<label class="if-equip-row if-largavel-row" title="Marque para itens que você solta se entrar em combate de repente (saco de dormir, mochila extra...). Ele continua na ficha, mas não conta nos compartimentos nem gera penalidade."><input type="checkbox" class="if-largavel"> <b>Largável</b> em combate (não conta nos compartimentos)</label>');
+}
 /* migra cards salvos no formato antigo (sem seletor de tipo) para o novo molde */
 function migrarCardsItens(){
   document.querySelectorAll("#item_grid .item-card").forEach(velho => {
-    if(velho.querySelector(".if-kind")){ velho.dataset.kind = velho.dataset.kind || inferKindItem(velho); aplicarLayoutItem(velho); return; }
+    if(velho.querySelector(".if-kind")){ velho.dataset.kind = velho.dataset.kind || inferKindItem(velho); aplicarLayoutItem(velho); garantirCaixaLargavel(velho); return; }
     const jid = velho.dataset.jid || ("eq" + (idSeq++));
     const novo = criarItemCard(jid);
     ["classe","uso","atrdano","efeitoTipo","efeitoValor"].forEach(k => { if(velho.dataset[k] != null) novo.dataset[k] = velho.dataset[k]; });
@@ -3510,6 +3517,9 @@ function usarItem(card){
 document.getElementById("item_grid").addEventListener("click", (e) => {
   const btn = e.target.closest(".if-usar");
   if(btn){ const card = btn.closest(".item-card"); if(card) usarItem(card); }
+});
+document.getElementById("item_grid").addEventListener("change", (e) => {
+  if(e.target.closest(".if-largavel")){ recalc(); agendarSalvar(); }
 });
 /* Só uma armadura equipada por vez (Básico p.136: não se veste armadura sobre armadura) */
 document.getElementById("item_grid").addEventListener("change", (e) => {
@@ -4179,7 +4189,7 @@ function _recalcInterno(){
      misturar entre si na razão real de cada um (Básico p.126-127). Sem nenhum item
      concedendo espaço, a capacidade é 0 — não dá pra carregar nenhum arremesso solto. */
   let fracaoMisturavel = 0, compGanhos = 0, compPerdas = 0, compItensSlot = 0;
-  const compListaItens = [], compListaEspaco = [];
+  const compListaItens = [], compListaEspaco = [], compListaLargaveis = [];
   document.querySelectorAll("#item_grid .item-card").forEach(card => {
     const e = card.querySelector(".if-comp"); const info = parsearComp(e ? e.value : "");
     if(!info) return;
@@ -4188,6 +4198,8 @@ function _recalcInterno(){
     const eqEl = card.querySelector(".if-equip");
     const ativo = ehArmadura ? !!(eqEl && eqEl.checked) : true;   // armadura só conta se Equipada
     if(!ativo) return;   // armadura guardada, não equipada, não ocupa slot
+    const lgEl = card.querySelector(".if-largavel");
+    if(lgEl && lgEl.checked){ compListaLargaveis.push(nomeItem); return; }   // largável: fica na ficha, mas não conta em combate
 
     if(info.ganho != null){
       compGanhos += info.ganho; compItensSlot++;
@@ -4243,6 +4255,10 @@ function _recalcInterno(){
       });
     }
     html += '<div class="cn-linha cn-total"><span>Espaço usado</span><span>' + compsUsados + ' / ' + compCapacidade + '</span></div>';
+    if(compListaLargaveis.length){
+      html += '<div class="cn-linha"><span>Largáveis (soltos em combate, não contam)</span><span>' + compListaLargaveis.length + '</span></div>';
+      compListaLargaveis.forEach(n => { html += '<div class="cn-linha"><span>· ' + escapeHtml(n) + '</span><span>—</span></div>'; });
+    }
     compNota.innerHTML = html;
   }
   document.querySelectorAll(".attr-val").forEach(el => { marcarMod(el, mods[el.dataset.attr], ""); });
