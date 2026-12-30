@@ -5320,14 +5320,15 @@ function opcoesEscolha(aptNome){
   if(n === "usar arma") return DB.armas.map(a => a.nome);
   return null;   // sem lista definida: cai em campo de texto livre
 }
-/* Maestria: os poderes vêm do Banco de Dados (inclui os cadastrados pela mesa, ex.: Hikari).
-   Usa o nome curto ("Hikari", não "Hikari (Elemento Luz)"), que é o que o jutsu compara. */
+/* Maestria: lista os poderes e os jutsus que o personagem tem na ficha.
+   Poder entra com o nome curto ("Hikari", não "Hikari (Elemento Luz)"), que é o que o jutsu compara. */
 function opcoesMaestria(){
-  const fixas = ["Ninpou","Doton","Fuuton","Katon","Raiton","Suiton","Versatilidade","Taijutsu","Genjutsu","Iryou Ninjutsu"];
-  const vistas = new Set();
-  return (DB.poderes || []).map(p => poderBaseKey(p.nome)).concat(fixas)
-    .filter(n => { const c = normNome(n); if(!c || vistas.has(c)) return false; vistas.add(c); return true; })
-    .sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const vistas = new Set(), ops = [];
+  const add = n => { n = String(n || "").trim(); const c = normNome(n); if(c && !vistas.has(c)){ vistas.add(c); ops.push(n); } };
+  document.querySelectorAll("#poderes_rows tr").forEach(tr => add(poderBaseKey(nomePoderRow(tr))));
+  document.querySelectorAll("#jutsu_grid .jutsu-card").forEach(card =>
+    add((card.querySelector(".jf-nome") || {}).value || (card.querySelector(".jf-efeitos") || {}).value));
+  return ops;
 }
 /* linhas já salvas guardam a lista antiga: remonta as opções ao tocar no campo, sem perder a escolha */
 ["pointerdown","focusin"].forEach(ev => document.addEventListener(ev, e => {
@@ -5336,9 +5337,9 @@ function opcoesMaestria(){
   const nome = sel.closest("tr").querySelector(".apt-nome");
   if(!nome || normNome(nome.value) !== "maestria") return;
   const ops = opcoesMaestria();
-  if(sel.options.length === ops.length + 1) return;
   const atual = sel.value;
   if(atual && ops.indexOf(atual) < 0) ops.push(atual);
+  if(Array.from(sel.options).slice(1).map(o => o.value).join("|") === ops.join("|")) return;
   sel.innerHTML = '<option value="">—</option>' + ops.map(o => '<option value="'+escapeAttr(o)+'">'+escapeHtml(o)+'</option>').join('');
   sel.value = atual;
 }, true));
@@ -6141,8 +6142,9 @@ function executarUso(){
   if(typeof destacarGrau === "function") destacarGrau(g);
   let badge, linhas = [];
   if(!usarState.pessoal){
-    const acerto = soma + habTotal(usarState.modo);
-    linhas.push("Acerto <b>" + acerto + "</b> = 2d8(" + soma + ") + " + usarState.modo + " (" + habTotal(usarState.modo) + ")");
+    const bonusApt = bonusAptidaoNoAtaque(tr, tipo === "jutsu");
+    const acerto = soma + habTotal(usarState.modo) + bonusApt;
+    linhas.push("Acerto <b>" + acerto + "</b> = 2d8(" + soma + ") + " + usarState.modo + " (" + habTotal(usarState.modo) + ")" + (bonusApt ? " + " + bonusApt + " (aptidão)" : ""));
   }
   const ehCura = tipo === "jutsu" && tr.dataset.jcura === "1";
   const _tarjas = (tipo !== "jutsu") ? (usarState.tarjas || 0) : 0;
@@ -6489,22 +6491,25 @@ function catMatch(escolha, classe){
   return !!e && !!c && (e === c || c.indexOf(e) === 0 || e.indexOf(c) === 0);
 }
 /* Maestria (poder escolhido) e Especialista (categoria escolhida): +1 de precisão no ataque que casa (Básico p.62-64) */
+function bonusAptidaoNoAtaque(tr, ehJutsu){
+  let bonus = 0;
+  const jutsu = ehJutsu ? normNome((tr.querySelector(".cj-jutsu") || {}).value || "") : "";
+  document.querySelectorAll("#apt_rows tr").forEach(row => {
+    const nomeEl = row.querySelector(".apt-nome"), escEl = row.querySelector(".apt-escolha");
+    if(!nomeEl || !escEl) return;
+    const apt = normNome(nomeEl.value), esc = normNome(String(escEl.value||"").trim());
+    if(!esc) return;
+    if(ehJutsu && apt === "maestria" && (normNome(tr.dataset.poder || "") === esc || jutsu === esc || (tr.dataset.versatil === "1" && esc === "versatilidade"))) bonus += 1;
+    if(!ehJutsu && apt === "especialista" && catMatch(escEl.value.trim(), tr.dataset.classe || "")) bonus += 1;
+  });
+  return bonus;
+}
 function bonusPrecisaoAtaque(){
   const sel = document.getElementById("rl_ref_ataque");
   const idx = sel ? sel.value : "";
   if(idx === "") return 0;
   const tr = rlRefRows[Number(idx)]; if(!tr) return 0;
-  const ehJutsu = (rlTipoAtaque === "jutsu");
-  let bonus = 0;
-  document.querySelectorAll("#apt_rows tr").forEach(row => {
-    const nomeEl = row.querySelector(".apt-nome"), escEl = row.querySelector(".apt-escolha");
-    if(!nomeEl || !escEl) return;
-    const apt = normNome(nomeEl.value), esc = String(escEl.value||"").trim();
-    if(!esc) return;
-    if(ehJutsu && apt === "maestria" && (normNome(tr.dataset.poder || "") === normNome(esc) || (tr.dataset.versatil === "1" && normNome(esc) === "versatilidade"))) bonus += 1;
-    if(!ehJutsu && apt === "especialista" && catMatch(esc, tr.dataset.classe || "")) bonus += 1;
-  });
-  return bonus;
+  return bonusAptidaoNoAtaque(tr, rlTipoAtaque === "jutsu");
 }
 
 /* uso (CC / CD / CC-CD / —) de uma linha da calculadora de ataques armados */
